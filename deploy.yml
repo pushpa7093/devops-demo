@@ -1,0 +1,137 @@
+---
+# Ansible Playbook for Application Deployment
+# This playbook deploys the Gradle application to target servers
+
+- name: Deploy Gradle Application
+  hosts: app_servers
+  become: yes
+  vars:
+    app_name: "{{ app_name | default('gradle-app') }}"
+    app_version: "{{ app_version | default('1.0.0') }}"
+    git_commit: "{{ git_commit | default('unknown') }}"
+    app_user: "appuser"
+    app_group: "appgroup"
+    app_home: "/opt/{{ app_name }}"
+    java_version: "11"
+    nexus_url: "https://nexus.example.com"
+    nexus_repo: "releases"
+    nexus_group_id: "com.example"
+    nexus_artifact_id: "gradle-app"
+  
+  pre_tasks:
+    - name: Display deployment information
+      debug:
+        msg:
+          - "===================================="
+          - "Deploying {{ app_name }}"
+          - "Version: {{ app_version }}"
+          - "Git Commit: {{ git_commit }}"
+          - "Target Host: {{ inventory_hostname }}"
+          - "===================================="
+
+    - name: Validate required variables
+      assert:
+        that:
+          - app_name is defined
+          - app_version is defined
+        fail_msg: "Required variables are missing"
+
+  tasks:
+    - name: Create application user
+      user:
+        name: "{{ app_user }}"
+        group: "{{ app_group }}"
+        home: "{{ app_home }}"
+        shell: /bin/bash
+        state: present
+      tags:
+        - user
+
+    - name: Create application directories
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ app_user }}"
+        group: "{{ app_group }}"
+        mode: '0755'
+      loop:
+        - "{{ app_home }}"
+        - "{{ app_home }}/bin"
+        - "{{ app_home }}/lib"
+        - "{{ app_home }}/logs"
+        - "{{ app_home }}/config"
+      tags:
+        - directories
+
+    - name: Download artifact from Nexus
+      get_url:
+        url: "{{ nexus_url }}/repository/{{ nexus_repo }}/{{ nexus_group_id | replace('.', '/') }}/{{ nexus_artifact_id }}/{{ app_version }}/{{ nexus_artifact_id }}-{{ app_version }}.jar"
+        dest: "{{ app_home }}/lib/{{ app_name }}.jar"
+        owner: "{{ app_user }}"
+        group: "{{ app_group }}"
+        mode: '0755'
+        timeout: 300
+      register: download_result
+      retries: 3
+      delay: 10
+      tags:
+        - download
+
+    - name: Create systemd service file
+      template:
+        src: gradle-app.service.j2
+        dest: /etc/systemd/system/{{ app_name }}.service
+        owner: root
+        group: root
+        mode: '0644'
+      notify: reload systemd
+      tags:
+        - service
+
+    - name: Enable and start application service
+      systemd:
+        name: "{{ app_name }}.service"
+        enabled: yes
+        state: started
+        daemon_reload: yes
+      tags:
+        - service
+
+    - name: Wait for application to start
+      wait_for:
+        host: "{{ ansible_host }}"
+        port: 8080
+        delay: 5
+        timeout: 30
+      tags:
+        - health_check
+
+    - name: Verify application health
+      uri:
+        url: "http://{{ ansible_host }}:8080/actuator/health"
+        method: GET
+        status_code: 200
+      register: health_check
+      retries: 3
+      delay: 5
+      tags:
+        - health_check
+
+    - name: Application health status
+      debug:
+        msg:
+          - "Application is healthy!"
+          - "Status: {{ health_check.json.status | default('UP') }}"
+          - "Deployment successful for {{ app_name }} v{{ app_version }}"
+      tags:
+        - health_check
+
+  handlers:
+    - name: reload systemd
+      systemd:
+        daemon_reload: yes
+
+    - name: restart application
+      systemd:
+        name: "{{ app_name }}.service"
+        state: restarted

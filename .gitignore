@@ -1,0 +1,42 @@
+# Gradle
+.gradle/
+build/
+*.jar
+*.war
+
+# IDE
+.idea/
+.vscode/
+*.iml
+*.class
+*.classpath
+.project
+.settings/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Build artifacts
+dist/
+target/
+out/
+
+# Logs
+*.log
+logs/
+
+# Environment
+.env
+.env.local
+*.properties.local
+
+# Ansible
+.vault_pass
+vault_password.txt
+*.retry
+
+# OS
+Thumbs.db
+.AppleDouble
+.LSOverride
